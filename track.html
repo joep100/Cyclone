@@ -142,14 +142,14 @@ h1{font-size:clamp(40px,6vw,72px);line-height:.95;letter-spacing:-.045em;margin:
 
     <section class="howto" id="howto" hidden aria-labelledby="howto-h">
       <h2 id="howto-h">How we work out your arrival time</h2>
-      <p>We show your arrival time once your rider is within about 45 minutes of you, using our dispatch system’s live estimate. It’s a good guide, but not an exact science: a few things outside anyone’s control can change it.</p>
+      <p>Your arrival time comes from our dispatch system’s estimates, and it’s usually very accurate. Now and then, things outside anyone’s control mean your rider moves a little faster or slower than expected, so the time can change. If it does, we’ll update it here as soon as we know.</p>
       <div class="factors">
         <div class="factor"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFCC00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 15a4 4 0 0 1 .6-8A6 6 0 0 1 19 9a3.5 3.5 0 0 1-1 6.9H7z"/><path d="M8 19l-1 2M12 19l-1 2M16 19l-1 2"/></svg><div><b>Weather</b><span>Rain slows the traffic, and more people book a courier.</span></div></div>
         <div class="factor"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFCC00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="7" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="17" r="1.6"/></svg><div><b>Traffic</b><span>Roadworks, events and closed streets change by the hour.</span></div></div>
         <div class="factor"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFCC00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><div><b>Busy days</b><span>Month-end, bank holidays, Christmas and Easter are busier for everyone.</span></div></div>
         <div class="factor" id="f-run"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFCC00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h6a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h6"/></svg><div><b>Where you fall on the run</b><span>On Standard, your delivery shares a rider with others going your way, like a shared taxi. First collected and last dropped off takes a little longer.</span></div></div>
       </div>
-      <p class="pri" id="howto-pri">When timing really matters, choose <b>Priority</b>: point to point, first in line.</p>
+      <p class="pri" id="howto-pri">Next time timing really matters, choose <b>Priority</b> when you book: point to point, first in line.</p>
     </section>
 
     <div class="timeline" id="timeline" hidden><h2>Tracking</h2><ol id="events"></ol></div>
@@ -262,8 +262,10 @@ function showLive(j,l){
   // the system's own estimate works with or without a position; our rough one needs a position
   var e = l.eta ? estimate(l) : (fresh ? estimate(l) : null);
 
-  // when may we talk about times? Priority: as soon as there's an estimate. Shared: on the way to you, within 45 minutes.
-  var reveal = !!(e && (priority || (toYou && e.hi<=REVEAL_MINUTES)));
+  // Priority: time and map together, only once this delivery is the rider's current stop.
+  // Shared: the time from 45 minutes out, the map once it's the current stop.
+  var isNext = fresh && (l.stopsBefore===0 || l.stopsBefore==null);
+  var reveal = !!(e && (priority ? isNext : (toYou && e.hi<=REVEAL_MINUTES)));
   if(shown[j.ref] && e) reveal = true;    // once a time has been shown, keep showing it
 
   if(!reveal){
@@ -274,10 +276,10 @@ function showLive(j,l){
     else if(l.available) line='<b>Your rider is on the way to you now.</b> ';
     else if(l.stopsBefore>0 && !priority) line='<b>Your delivery is on its way.</b> Your rider has '+l.stopsBefore+' '+(l.stopsBefore===1?'stop':'stops')+' before yours. ';   // never on Priority
     else line='<b>Your delivery is on its way.</b> ';
-    if(priority) line+='Your arrival time will appear here shortly.';
+    if(priority) line+='Your arrival time will appear here as your rider heads to you.';
     else{
       line+= 'It’s travelling on a shared run with other deliveries, so we’ll show your arrival time once your rider is within about 45 minutes of you.';
-      line+='<span class="upsell">Need it at a set time? <b>Priority</b> goes point to point, first in line. <a href="/#book">Book Priority</a></span>';
+      line+='<span class="upsell">Need it there sooner? Call us on <a href="tel:014757000">01 475 7000</a> and we’ll see if we can upgrade it to <b>Priority</b>.</span>';
     }
     $('waiting').innerHTML=line;
     return;
