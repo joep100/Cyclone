@@ -216,8 +216,8 @@ function showJob(j){
   }).join('');
   var underway = j.stage>=1 && j.stage<=4 && j.carrier!=='DPD';
   $('howto').hidden = !underway;
-  $('f-run').hidden = j.service==='Priority';
-  $('howto-pri').hidden = j.service==='Priority';
+  $('f-run').hidden = j.service!=='Standard';
+  $('howto-pri').hidden = j.service!=='Standard';
   var ev=(j.timeline||[]);
   $('timeline').hidden=!ev.length;
   $('events').innerHTML=ev.map(function(e){
@@ -257,6 +257,7 @@ function showLive(j,l){
   var active=(j.stage===1 || j.stage===4);
   if(!active || !l || l.finished) return;
   var priority = j.service==='Priority';
+  var shared = j.service==='Standard';      // unknown (not sent yet): say nothing about shared runs or stops
   var toYou = l.leg ? l.leg==='to_delivery' : j.stage===4;
   var fresh = l.available && (!l.recordedAt || (Date.now()-new Date(l.recordedAt))<5*60000);   // an old position is worse than none
   // the system's own estimate works with or without a position; our rough one needs a position
@@ -265,7 +266,7 @@ function showLive(j,l){
   // Priority: time and map together, only once this delivery is the rider's current stop.
   // Shared: the time from 45 minutes out, the map once it's the current stop.
   var isNext = fresh && (l.stopsBefore===0 || l.stopsBefore==null);
-  var reveal = !!(e && (priority ? isNext : (toYou && e.hi<=REVEAL_MINUTES)));
+  var reveal = !!(e && (shared ? (toYou && e.hi<=REVEAL_MINUTES) : isNext));
   if(shown[j.ref] && e) reveal = true;    // once a time has been shown, keep showing it
 
   if(!reveal){
@@ -274,9 +275,9 @@ function showLive(j,l){
     if(l.leg==='to_collection') line='<b>A rider is heading to collect your item.</b> ';
     else if(l.leg==='to_depot') line='<b>Your delivery is on its way to our depot</b>, ready for its onward journey. ';
     else if(l.available) line='<b>Your rider is on the way to you now.</b> ';
-    else if(l.stopsBefore>0 && !priority) line='<b>Your delivery is on its way.</b> Your rider has '+l.stopsBefore+' '+(l.stopsBefore===1?'stop':'stops')+' before yours. ';   // never on Priority
+    else if(l.stopsBefore>0 && shared) line='<b>Your delivery is on its way.</b> Your rider has '+l.stopsBefore+' '+(l.stopsBefore===1?'stop':'stops')+' before yours. ';   // never on Priority
     else line='<b>Your delivery is on its way.</b> ';
-    if(priority) line+='Your arrival time will appear here as your rider heads to you.';
+    if(!shared) line+='Your arrival time will appear here as your rider heads to you.';
     else{
       line+= 'It’s travelling on a shared run with other deliveries, so we’ll show your arrival time once your rider is within about 45 minutes of you.';
       line+='<span class="upsell">Need it there sooner? Call us on <a href="tel:014757000">01 475 7000</a> and we’ll see if we can upgrade it to <b>Priority</b>.</span>';
@@ -298,8 +299,8 @@ function showLive(j,l){
   $('eta').textContent=hhmm(new Date(lo).toISOString())+'–'+hhmm(new Date(hi).toISOString());
   var next = fresh && (l.stopsBefore===0 || l.stopsBefore==null);
   $('etasub').innerHTML=(late?'<b class="late">Running a few minutes late</b><br>':'')
-    +(toYou ? (next ? '<b>You’re next</b><br>' : (l.stopsBefore>0 && !priority ? '<b>'+l.stopsBefore+' '+(l.stopsBefore===1?'stop':'stops')+' before yours</b><br>' : '')) : '')
-    +(next && l.recordedAt ? 'Position updated '+ago(l.recordedAt)+(l.accuracy>150?' · approximate':'') : (priority ? 'On its way to you' : 'Your rider appears on the map when you’re next'));   // nothing on Priority that hints at other stops
+    +(toYou ? (next ? '<b>You’re next</b><br>' : (l.stopsBefore>0 && shared ? '<b>'+l.stopsBefore+' '+(l.stopsBefore===1?'stop':'stops')+' before yours</b><br>' : '')) : '')
+    +(next && l.recordedAt ? 'Position updated '+ago(l.recordedAt)+(l.accuracy>150?' · approximate':'') : (!shared ? 'On its way to you' : 'Your rider appears on the map when you’re next'));   // nothing on Priority that hints at other stops
   $('map').hidden = !next;
   if(next) drawMap(l);
 }
