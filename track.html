@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en-IE">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Track your delivery | Cyclone</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{
+  --bg:#000; --panel:#0d0d0d; --line:#2b2b2b; --line-soft:#1c1c1c;
+  --text:#fff; --muted:#9a9a9a; --dim:#5f5f5f; --yellow:#FFCC00; --warn:#ff8a65; --ok:#9be28f;
+  --sans:'Inter Tight','Helvetica Neue',Helvetica,Arial,sans-serif; --mono:'IBM Plex Mono','SFMono-Regular',Menlo,Consolas,monospace;
+  color-scheme:dark; box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --bg:#000; --text:#fff; } }
+:root[data-theme="dark"]{ --bg:#000; --text:#fff; }
+*,*::before,*::after{box-sizing:inherit}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:17px;line-height:1.5;-webkit-font-smoothing:antialiased}
+a{color:var(--yellow)}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--yellow);outline-offset:2px}
+.wrap{max-width:980px;margin:0 auto;padding:28px clamp(16px,4vw,44px) 80px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:22px;border-bottom:1px solid var(--line)}
+.brand{font-size:22px;font-weight:700;letter-spacing:-.02em;color:var(--text);text-decoration:none}
+.help{color:var(--muted);font-size:15px;text-decoration:none}
+.help strong{color:var(--text);font-weight:500}
+
+h1{font-size:clamp(40px,6vw,72px);line-height:.95;letter-spacing:-.045em;margin:44px 0 22px;font-weight:700}
+.find{display:flex;gap:10px;flex-wrap:wrap;max-width:620px}
+.find input{flex:1;min-width:200px;background:#0a0a0a;border:1px solid var(--line);border-radius:10px;padding:15px 16px;font-size:20px;font-family:var(--mono);letter-spacing:.04em;outline:none}
+.find input:focus{border-color:var(--yellow)}
+.btn{background:var(--yellow);color:#000;border:0;border-radius:10px;padding:15px 24px;font-weight:650;cursor:pointer}
+.btn.ghost{background:none;color:var(--text);border:1px solid var(--line);padding:10px 16px;font-size:15px}
+.msg{color:var(--muted);margin:12px 0 0;min-height:1.5em}
+.msg.bad{color:var(--warn)}
+
+/* result */
+#result{margin-top:34px}
+.ref{font-family:var(--mono);color:var(--muted);font-size:15px}
+.status{font-size:clamp(44px,7vw,84px);font-weight:700;letter-spacing:-.05em;line-height:.95;margin:6px 0 4px}
+.status.done{color:var(--yellow)}
+.status.bad{color:var(--warn)}
+.since{color:var(--muted);margin:0 0 26px}
+
+/* stages */
+.stages{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin:0 0 28px;padding:0;list-style:none}
+.stages li{position:relative;padding:28px 10px 0 0}
+.stages li::before{content:"";position:absolute;top:9px;left:0;right:0;height:3px;background:#222}
+.stages li.reached::before{background:var(--yellow)}
+.stages li .dot{position:absolute;top:0;left:0;width:21px;height:21px;border-radius:50%;background:#000;border:3px solid #333}
+.stages li.reached .dot{background:var(--yellow);border-color:var(--yellow)}
+.stages li.now .dot{box-shadow:0 0 0 6px rgba(255,204,0,.18)}
+.stages b{display:block;font-size:16px;font-weight:600}
+.stages li:not(.reached) b{color:var(--dim)}
+.stages span{display:block;font-family:var(--mono);font-size:13px;color:var(--muted);margin-top:2px}
+@media (max-width:620px){
+  .stages{grid-template-columns:1fr;gap:0}
+  .stages li{padding:0 0 18px 36px}
+  .stages li::before{top:0;bottom:0;left:9px;right:auto;width:3px;height:auto}
+  .stages li:last-child::before{display:none}
+}
+
+/* live */
+.live{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
+.live .head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;padding:20px 22px}
+.eta-lbl{color:var(--muted);font-size:15px}
+.eta{font-size:clamp(30px,4.4vw,46px);font-weight:700;letter-spacing:-.035em;line-height:1}
+.eta-sub{color:var(--muted);font-size:15px;text-align:right}
+.eta-sub b{color:var(--text);font-weight:600}
+#map{height:min(52vh,440px);background:#111}
+.leaflet-container{font-family:var(--sans)}
+.leaflet-control-attribution{background:rgba(0,0,0,.6)!important;color:#888!important}
+.leaflet-control-attribution a{color:#bbb!important}
+.rider{width:26px;height:26px;border-radius:50%;background:var(--yellow);border:3px solid #000;box-shadow:0 0 0 6px rgba(255,204,0,.25)}
+.home{width:18px;height:18px;border-radius:4px;background:#fff;border:3px solid #000}
+.waiting{padding:22px;color:var(--muted)}
+.waiting b{color:var(--text)}
+.dpd{border:1px solid var(--line);border-radius:14px;padding:20px 22px;color:#d6d6d6}
+.foot{margin-top:28px;color:var(--muted);font-size:15px}
+.demo{display:inline-block;font-family:var(--mono);font-size:12px;color:#000;background:var(--yellow);border-radius:4px;padding:2px 6px;margin-left:8px;vertical-align:middle}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="/">cyclone</a>
+    <a class="help" href="tel:014757000">Questions? <strong>01 475 7000</strong></a>
+  </header>
+
+  <h1>Track your delivery</h1>
+  <form class="find" id="find">
+    <input id="ref" inputmode="numeric" autocomplete="off" placeholder="Tracking number" aria-label="Tracking number">
+    <button class="btn" type="submit">Track</button>
+  </form>
+  <p class="msg" id="msg" role="status"></p>
+
+  <section id="result" hidden aria-live="polite">
+    <div class="ref" id="refline"></div>
+    <div class="status" id="status"></div>
+    <p class="since" id="since"></p>
+
+    <ol class="stages" id="stages"></ol>
+
+    <!-- the live map and arrival estimate: shown while the rider is on the way, once the location feed exists -->
+    <div class="live" id="live" hidden>
+      <div class="head">
+        <div><div class="eta-lbl" id="etalbl">Estimated arrival</div><div class="eta" id="eta">—</div></div>
+        <div class="eta-sub" id="etasub"></div>
+      </div>
+      <div id="map" role="img" aria-label="Map showing your rider’s position"></div>
+    </div>
+    <div class="live waiting" id="waiting" hidden></div>
+    <div class="dpd" id="dpd" hidden></div>
+
+    <p class="foot">Updates automatically. <span id="updated"></span></p>
+  </section>
+</div>
+
+<script>
+(function(){
+var $=function(id){return document.getElementById(id);};
+var params=new URLSearchParams(location.search);
+var DEMO=params.has('demo');            // ?demo shows a pretend journey, to see the live map before the feed exists
+var timer=null, map=null, riderMarker=null, homeMarker=null, current=null, demoT=0;
+var SPEED_KMH={bike:15};                 // average speed across Dublin, including stops at lights
+var MIN_PER_STOP=6;                      // a typical drop, including parking up and handing over
+
+function hhmm(iso){ if(!iso) return ''; var d=new Date(iso); return isNaN(d)?'':d.toLocaleTimeString('en-IE',{hour:'2-digit',minute:'2-digit'}); }
+function dayAndTime(iso){ if(!iso) return ''; var d=new Date(iso); if(isNaN(d)) return ''; var today=new Date().toDateString()===d.toDateString(); return (today?'today':d.toLocaleDateString('en-IE',{weekday:'long',day:'numeric',month:'long'}))+' at '+hhmm(iso); }
+function ago(iso){ var s=Math.max(0,(Date.now()-new Date(iso))/1000); return s<60?'just now':Math.round(s/60)+' min ago'; }
+
+/* ---------- looking up a job ---------- */
+$('find').addEventListener('submit', function(e){ e.preventDefault(); start($('ref').value); });
+function start(v){
+  var ref=String(v||'').replace(/[^0-9]/g,'');
+  if(!ref){ $('msg').className='msg bad'; $('msg').textContent='Enter the tracking number from your booking.'; return; }
+  current=ref; history.replaceState(null,'','?ref='+ref+(DEMO?'&demo':'')); clearInterval(timer);
+  $('msg').className='msg'; $('msg').textContent='Looking up '+ref+'…';
+  refresh(); timer=setInterval(refresh, 30000);
+}
+function refresh(){
+  var ref=current; if(!ref) return;
+  (DEMO ? demoJob(ref) : fetch('/api/track-job?ref='+ref).then(function(r){ return r.json(); }))
+    .then(function(j){
+      if(ref!==current) return;
+      if(!j.ok){ $('result').hidden=true; $('msg').className='msg bad'; $('msg').textContent= j.notFound ? 'We can’t find '+ref+'. Check the number, or call us on 01 475 7000.' : (j.error||'Tracking isn’t available right now.'); clearInterval(timer); return; }
+      $('msg').textContent=''; showJob(j);
+      if(j.stage>=5 || j.stage===6){ clearInterval(timer); }   // finished: no more checking
+      var active=(j.stage===1 || j.stage===4) && j.carrier!=='DPD';
+      if(active) return (DEMO ? demoLocation() : fetch('/api/rider-location?ref='+ref).then(function(r){ return r.json(); })).then(function(l){ if(ref===current) showLive(j,l); });
+      showLive(j,null);
+    })
+    .catch(function(){ $('msg').className='msg bad'; $('msg').textContent='Tracking isn’t available right now. Please try again shortly.'; });
+}
+
+/* ---------- the job: where it is, and when each stage happened ---------- */
+function showJob(j){
+  $('result').hidden=false;
+  $('refline').innerHTML='Tracking number '+j.ref+(DEMO?'<span class="demo">PREVIEW</span>':'');
+  var st=$('status'); st.textContent=j.status; st.className='status'+(j.stage===5?' done':j.stage===6?' bad':'');
+  $('since').textContent= j.at ? (j.stage===5?'Delivered ':'Since ')+dayAndTime(j.at) : 'We’ll update this as soon as your rider is on the way.';
+  var reachedTo = j.stage===6 ? 0 : (j.stage===3 ? 2 : j.stage);
+  $('stages').innerHTML=j.steps.map(function(s){
+    var reached = s.stage<=reachedTo || (j.stage===3 && s.stage===2);
+    var now = reached && (s.stage===reachedTo || (j.stage===3 && s.stage===2));
+    return '<li class="'+(reached?'reached':'')+(now?' now':'')+'"><span class="dot" aria-hidden="true"></span><b>'+s.label+'</b><span>'+(s.at?hhmm(s.at):'')+'</span></li>';
+  }).join('');
+  $('updated').textContent='Last checked '+new Date().toLocaleTimeString('en-IE',{hour:'2-digit',minute:'2-digit'})+'.';
+}
+
+/* ---------- live map and arrival estimate ---------- */
+function km(a,b){ var R=6371,dLa=(b.lat-a.lat)*Math.PI/180,dLo=(b.lng-a.lng)*Math.PI/180,x=Math.sin(dLa/2)*Math.sin(dLa/2)+Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLo/2)*Math.sin(dLo/2); return 2*R*Math.asin(Math.sqrt(x)); }
+function estimate(l){
+  // road distance is roughly 1.35 times the straight line in Dublin; stops before this one add time
+  if(!l.destination) return null;
+  var roadKm=km(l,l.destination)*1.35, mins=roadKm/SPEED_KMH.bike*60 + (l.stopsBefore||0)*MIN_PER_STOP;
+  var lo=Math.max(2,Math.round(mins*0.9)), hi=Math.round(mins*1.25)+3;   // a window, never an exact minute
+  return {lo:lo, hi:hi};
+}
+function showLive(j,l){
+  $('live').hidden=true; $('waiting').hidden=true; $('dpd').hidden=true;
+  if(j.carrier==='DPD' && j.stage<5){ $('dpd').hidden=false; $('dpd').innerHTML='This delivery is travelling with our nationwide partner <b>DPD</b>, who will send you a delivery window directly.'; return; }
+  var active=(j.stage===1 || j.stage===4);
+  if(!active) return;
+  if(!l || !l.available){
+    $('waiting').hidden=false;
+    $('waiting').innerHTML= j.stage===4 ? '<b>Your delivery is on its way.</b> We’ll show your rider on the map here as they get closer.' : '<b>A rider is heading to collect your item.</b> We’ll show their progress here once it’s on the way to you.';
+    return;
+  }
+  $('live').hidden=false;
+  var toYou = j.stage===4 && l.leg!=='to_collection';
+  $('etalbl').textContent = toYou ? 'Estimated arrival' : 'Rider arriving to collect';
+  var e=estimate(l), now=Date.now();
+  if(e){ var a=new Date(now+e.lo*60000), b=new Date(now+e.hi*60000); $('eta').textContent=hhmm(a.toISOString())+'–'+hhmm(b.toISOString()); }
+  else $('eta').textContent='On the way';
+  $('etasub').innerHTML=(l.stopsBefore!=null && toYou ? '<b>'+(l.stopsBefore===0?'You’re next':l.stopsBefore+' '+(l.stopsBefore===1?'stop':'stops')+' before you')+'</b><br>':'')+(l.recordedAt?'Position updated '+ago(l.recordedAt):'');
+  drawMap(l);
+}
+function drawMap(l){
+  if(typeof L==='undefined'){ $('map').innerHTML='<div class="waiting">The map couldn’t load. Your arrival estimate is above.</div>'; return; }
+  if(!map){
+    map=L.map('map',{zoomControl:true,attributionControl:true,scrollWheelZoom:false});
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'}).addTo(map);
+  }
+  var pos=[l.lat,l.lng];
+  if(!riderMarker) riderMarker=L.marker(pos,{icon:L.divIcon({className:'',html:'<div class="rider"></div>',iconSize:[26,26],iconAnchor:[13,13]}),keyboard:false,title:'Your rider'}).addTo(map);
+  else riderMarker.setLatLng(pos);
+  if(l.destination){
+    var dest=[l.destination.lat,l.destination.lng];
+    if(!homeMarker) homeMarker=L.marker(dest,{icon:L.divIcon({className:'',html:'<div class="home"></div>',iconSize:[18,18],iconAnchor:[9,9]}),keyboard:false,title:'Delivery address'}).addTo(map);
+    map.fitBounds(L.latLngBounds([pos,dest]).pad(0.35),{animate:true,maxZoom:16});
+  } else map.setView(pos,15);
+  setTimeout(function(){ map.invalidateSize(); },60);
+}
+
+/* ---------- preview mode: a pretend journey across Dublin ---------- */
+function demoJob(ref){
+  var base=Date.now(); function t(m){ return new Date(base-m*60000).toISOString(); }
+  return Promise.resolve({ok:true, ref:ref, stage:4, status:'Out for delivery', at:t(9), carrier:'Cyclone',
+    steps:[{stage:1,label:'Rider on the way',at:t(41)},{stage:2,label:'Collected',at:t(24)},{stage:4,label:'Out for delivery',at:t(9)},{stage:5,label:'Delivered',at:null}]});
+}
+function demoLocation(){
+  demoT=Math.min(1,demoT+0.12);
+  var from={lat:53.3438,lng:-6.2662}, to={lat:53.3326,lng:-6.2475};   // around Dame Street to Baggot Street
+  return Promise.resolve({ok:true, available:true, lat:from.lat+(to.lat-from.lat)*demoT, lng:from.lng+(to.lng-from.lng)*demoT,
+    recordedAt:new Date(Date.now()-20000).toISOString(), leg:'to_delivery', stopsBefore: demoT<0.4?2:demoT<0.75?1:0, destination:to, carrier:'Cyclone'});
+}
+if(DEMO){ clearInterval(timer); }
+
+/* a link with the number in it opens straight onto the job: /track.html?ref=11103153 */
+var q=params.get('ref'); if(q){ $('ref').value=q; start(q); if(DEMO){ clearInterval(timer); timer=setInterval(refresh,4000); } }
+else if(DEMO){ $('ref').value='11103153'; start('11103153'); clearInterval(timer); timer=setInterval(refresh,4000); }
+})();
+</script>
+</body>
+</html>
