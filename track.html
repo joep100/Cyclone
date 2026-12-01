@@ -142,7 +142,7 @@ h1{font-size:clamp(40px,6vw,72px);line-height:.95;letter-spacing:-.045em;margin:
 
     <section class="howto" id="howto" hidden aria-labelledby="howto-h">
       <h2 id="howto-h">How we work out your arrival time</h2>
-      <p>We show your arrival time once your rider is on the way to you, using our dispatch system’s live estimate. It’s a good guide, but not an exact science: a few things outside anyone’s control can change it.</p>
+      <p>We show your arrival time once your rider is within about 45 minutes of you, using our dispatch system’s live estimate. It’s a good guide, but not an exact science: a few things outside anyone’s control can change it.</p>
       <div class="factors">
         <div class="factor"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFCC00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 15a4 4 0 0 1 .6-8A6 6 0 0 1 19 9a3.5 3.5 0 0 1-1 6.9H7z"/><path d="M8 19l-1 2M12 19l-1 2M16 19l-1 2"/></svg><div><b>Weather</b><span>Rain slows the traffic, and more people book a courier.</span></div></div>
         <div class="factor"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFCC00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="7" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="17" r="1.6"/></svg><div><b>Traffic</b><span>Roadworks, events and closed streets change by the hour.</span></div></div>
@@ -167,9 +167,10 @@ var DEMO_SERVICE=params.get('service')==='priority'?'Priority':'Standard';   // 
 var timer=null, map=null, riderMarker=null, homeMarker=null, current=null, demoT=0;
 var SPEED_KMH={bike:15};                 // average speed across Dublin, including stops at lights
 var MIN_PER_STOP=6;                      // a typical drop, including parking up and handing over
-// Shared (Standard) runs: no arrival time until it can be trusted, i.e. within 30 minutes AND no more than 2 stops before this one.
+// Shared (Standard) runs: the arrival time shows once it's within 45 minutes, however many stops come first (the customer is told about those).
+// The map shows only when this delivery is the rider's next stop, as the API only gives a position then.
 // Priority goes direct, so its time shows as soon as the rider is on the way.
-var REVEAL_MINUTES=30, REVEAL_STOPS=2, LATE_MARGIN=5;
+var REVEAL_MINUTES=45, LATE_MARGIN=5;
 var shown={};                            // the window a customer has already seen, so it can't quietly slip later
 
 function esc(t){ return String(t==null?'':t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
@@ -258,9 +259,10 @@ function showLive(j,l){
   var priority = j.service==='Priority';
   var toYou = l.leg ? l.leg==='to_delivery' : j.stage===4;
   var fresh = l.available && (!l.recordedAt || (Date.now()-new Date(l.recordedAt))<5*60000);   // an old position is worse than none
-  var e = fresh ? estimate(l) : null;
+  // the system's own estimate works with or without a position; our rough one needs a position
+  var e = l.eta ? estimate(l) : (fresh ? estimate(l) : null);
 
-  // when may we talk about times? Priority: as soon as there's a position. Shared: only on the way to you, within 30 minutes.
+  // when may we talk about times? Priority: as soon as there's an estimate. Shared: on the way to you, within 45 minutes.
   var reveal = !!(e && (priority || (toYou && e.hi<=REVEAL_MINUTES)));
   if(shown[j.ref] && e) reveal = true;    // once a time has been shown, keep showing it
 
@@ -274,7 +276,7 @@ function showLive(j,l){
     else line='<b>Your delivery is on its way.</b> ';
     if(priority) line+='Your arrival time will appear here shortly.';
     else{
-      line+= l.available && toYou ? 'We’ll show your arrival time and your rider on the map as they get closer.' : 'It’s travelling on a shared run with other deliveries, so we’ll show your arrival time and your rider on the map once they’re on the way to you.';
+      line+= 'It’s travelling on a shared run with other deliveries, so we’ll show your arrival time once your rider is within about 45 minutes of you.';
       line+='<span class="upsell">Need it at a set time? <b>Priority</b> goes point to point, first in line. <a href="/#book">Book Priority</a></span>';
     }
     $('waiting').innerHTML=line;
@@ -292,10 +294,12 @@ function showLive(j,l){
   shown[j.ref]={lo:lo, hi:hi};
   try{ sessionStorage.setItem('cyc-shown-'+j.ref, JSON.stringify(shown[j.ref])); }catch(err){}
   $('eta').textContent=hhmm(new Date(lo).toISOString())+'–'+hhmm(new Date(hi).toISOString());
+  var next = fresh && (l.stopsBefore===0 || l.stopsBefore==null);
   $('etasub').innerHTML=(late?'<b class="late">Running a few minutes late</b><br>':'')
-    +(toYou ? '<b>You’re next</b><br>' : '')
-    +(l.recordedAt?'Position updated '+ago(l.recordedAt):'')+(l.accuracy>150?' · approximate':'');
-  drawMap(l);
+    +(toYou ? (next ? '<b>You’re next</b><br>' : (l.stopsBefore>0 && !priority ? '<b>'+l.stopsBefore+' '+(l.stopsBefore===1?'stop':'stops')+' before yours</b><br>' : '')) : '')
+    +(next && l.recordedAt ? 'Position updated '+ago(l.recordedAt)+(l.accuracy>150?' · approximate':'') : 'Your rider appears on the map when you’re next');
+  $('map').hidden = !next;
+  if(next) drawMap(l);
 }
 function drawMap(l){
   if(typeof L==='undefined'){ $('map').innerHTML='<div class="waiting">The map couldn’t load. Your arrival estimate is above.</div>'; return; }
@@ -325,10 +329,12 @@ function demoLocation(){
   demoT=Math.min(1,demoT+0.1);
   var stops = demoT<0.2?3:demoT<0.4?2:demoT<0.6?1:0;
   var from={lat:53.3480,lng:-6.2700}, to={lat:53.3326,lng:-6.2475};
-  if(stops>0) return Promise.resolve({ok:true, available:false, status:'out_for_delivery', leg:'to_delivery', stopsBefore:stops, carrier:'Cyclone'});
-  var f=(demoT-0.6)/0.4;   // on the way to this delivery now
+  var minsLeft = Math.round(70*(1-demoT));                       // the system's estimate, counting down
+  var eta = new Date(Date.now()+minsLeft*60000).toISOString();
+  if(stops>0) return Promise.resolve({ok:true, available:false, status:'out_for_delivery', leg:'to_delivery', stopsBefore:stops, carrier:'Cyclone', eta:eta});
+  var f=(demoT-0.6)/0.4;
   return Promise.resolve({ok:true, available:true, status:'out_for_delivery', leg:'to_delivery', stopsBefore:0, lat:from.lat+(to.lat-from.lat)*f, lng:from.lng+(to.lng-from.lng)*f,
-    accuracy:15, recordedAt:new Date(Date.now()-20000).toISOString(), destination:to, carrier:'Cyclone'});
+    accuracy:15, recordedAt:new Date(Date.now()-20000).toISOString(), destination:to, carrier:'Cyclone', eta:eta});
 }
 if(DEMO){ clearInterval(timer); }
 
