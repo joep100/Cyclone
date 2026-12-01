@@ -82,6 +82,14 @@ h1{font-size:clamp(40px,6vw,72px);line-height:.95;letter-spacing:-.045em;margin:
 .waiting{padding:22px;color:var(--muted)}
 .waiting b{color:var(--text)}
 .dpd{border:1px solid var(--line);border-radius:14px;padding:20px 22px;color:#d6d6d6}
+.timeline{margin-top:30px}
+.timeline h2{font-size:22px;letter-spacing:-.02em;margin:0 0 6px;font-weight:650;color:var(--yellow)}
+.timeline ol{list-style:none;margin:0;padding:0}
+.timeline li{display:grid;grid-template-columns:150px 1fr;gap:16px;padding:14px 0;border-top:1px solid var(--line-soft)}
+.timeline time{font-family:var(--mono);font-size:14px;color:var(--text)}
+.timeline span{color:#cfcfcf}
+.timeline em{display:block;font-style:normal;color:var(--yellow);margin-top:2px}
+@media (max-width:560px){.timeline li{grid-template-columns:1fr;gap:2px}}
 .foot{margin-top:28px;color:var(--muted);font-size:15px}
 .demo{display:inline-block;font-family:var(--mono);font-size:12px;color:#000;background:var(--yellow);border-radius:4px;padding:2px 6px;margin-left:8px;vertical-align:middle}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -119,6 +127,8 @@ h1{font-size:clamp(40px,6vw,72px);line-height:.95;letter-spacing:-.045em;margin:
     <div class="live waiting" id="waiting" hidden></div>
     <div class="dpd" id="dpd" hidden></div>
 
+    <div class="timeline" id="timeline" hidden><h2>Tracking</h2><ol id="events"></ol></div>
+
     <p class="foot">Updates automatically. <span id="updated"></span></p>
   </section>
 </div>
@@ -132,6 +142,7 @@ var timer=null, map=null, riderMarker=null, homeMarker=null, current=null, demoT
 var SPEED_KMH={bike:15};                 // average speed across Dublin, including stops at lights
 var MIN_PER_STOP=6;                      // a typical drop, including parking up and handing over
 
+function esc(t){ return String(t==null?'':t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
 function hhmm(iso){ if(!iso) return ''; var d=new Date(iso); return isNaN(d)?'':d.toLocaleTimeString('en-IE',{hour:'2-digit',minute:'2-digit'}); }
 function dayAndTime(iso){ if(!iso) return ''; var d=new Date(iso); if(isNaN(d)) return ''; var today=new Date().toDateString()===d.toDateString(); return (today?'today':d.toLocaleDateString('en-IE',{weekday:'long',day:'numeric',month:'long'}))+' at '+hhmm(iso); }
 function ago(iso){ var s=Math.max(0,(Date.now()-new Date(iso))/1000); return s<60?'just now':Math.round(s/60)+' min ago'; }
@@ -171,6 +182,15 @@ function showJob(j){
     var reached = s.stage<=reachedTo || (j.stage===3 && s.stage===2);
     var now = reached && (s.stage===reachedTo || (j.stage===3 && s.stage===2));
     return '<li class="'+(reached?'reached':'')+(now?' now':'')+'"><span class="dot" aria-hidden="true"></span><b>'+s.label+'</b><span>'+(s.at?hhmm(s.at):'')+'</span></li>';
+  }).join('');
+  var ev=(j.timeline||[]);
+  $('timeline').hidden=!ev.length;
+  $('events').innerHTML=ev.map(function(e){
+    // 'Received by Jane' gets its own highlighted line, as on the delivery confirmation
+    var m=/^(.*?)[,.]?\s*(received|recieved|signed)\s+by\s+(.+)$/i.exec(e.text);
+    var main=m?m[1]:e.text, by=m?'Received by '+m[3]:'';
+    var d=e.at?new Date(e.at):null, when=d&&!isNaN(d)?hhmm(e.at)+' · '+d.toLocaleDateString('en-IE',{day:'numeric',month:'short'}):'';
+    return '<li><time>'+when+'</time><span>'+esc(main||e.text)+(by?'<em>'+esc(by)+'</em>':'')+'</span></li>';
   }).join('');
   $('updated').textContent='Last checked '+new Date().toLocaleTimeString('en-IE',{hour:'2-digit',minute:'2-digit'})+'.';
 }
@@ -224,7 +244,8 @@ function drawMap(l){
 function demoJob(ref){
   var base=Date.now(); function t(m){ return new Date(base-m*60000).toISOString(); }
   return Promise.resolve({ok:true, ref:ref, stage:4, status:'Out for delivery', at:t(9), carrier:'Cyclone',
-    steps:[{stage:1,label:'Rider on the way',at:t(41)},{stage:2,label:'Collected',at:t(24)},{stage:4,label:'Out for delivery',at:t(9)},{stage:5,label:'Delivered',at:null}]});
+    steps:[{stage:1,label:'Rider on the way',at:t(41)},{stage:2,label:'Collected',at:t(24)},{stage:4,label:'Out for delivery',at:t(9)},{stage:5,label:'Delivered',at:null}],
+    timeline:[{at:t(9),text:'Your package is out for delivery'},{at:t(24),text:'Your package has been collected'},{at:t(26),text:'Your driver Oisin has arrived'},{at:t(41),text:'Your driver Oisin has been despatched to pick up your package'}]});
 }
 function demoLocation(){
   demoT=Math.min(1,demoT+0.12);

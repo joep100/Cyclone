@@ -1,9 +1,10 @@
 // Customer tracking: the stage of a job and when each stage was reached.
 // Runs on Vercel as /api/track-job?ref=11103153
 //
-// Public-safe by design, like the tracking pop-up: it never passes on the event
-// descriptions, because Clickacourier's carry the rider's first name and the name
-// of whoever signed. A customer sees stages and times, nothing about anyone.
+// Shows the stages and a timeline of events. Joe decided (1 Dec 2026) to show the
+// rider's first name and who signed, as Clickacourier's own tracking page already
+// does for anyone with the job number. Riders' notes to dispatch are never shown,
+// and nothing beyond a first name (no surname, phone or rider number).
 //
 // Needs, in this Vercel project's Environment Variables (the same values as the
 // booking tool's project): CYCLONE_API_KEY and CYCLONE_TRACKING_KEY
@@ -49,6 +50,15 @@ function read(events) {
   return { stage, at: stage === STAGE.bad ? failedAt : at, reached };
 }
 
+// an event's wording, made fit for a customer: drivers' notes to dispatch are cut off,
+// and anything that looks like a phone number is removed
+function clean(text) {
+  let t = String(text || '').replace(/\s+/g, ' ').trim();
+  t = t.split(/\[\s*driver\s*note\s*\]|driver note:|note:/i)[0].trim().replace(/[,;:\-]+$/, '').trim();
+  t = t.replace(/(\+?\d[\d\s]{6,}\d)/g, '').replace(/\s{2,}/g, ' ').trim();
+  return t;
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=30');
   const ref = String((req.query && req.query.ref) || '').replace(/[^0-9]/g, '').slice(0, 12);
@@ -77,5 +87,11 @@ module.exports = async (req, res) => {
   // who is carrying it: a nationwide item handed to DPD is tracked by DPD from then on
   const carrier = sources.some((s) => /dpd/i.test(s)) ? 'DPD' : 'Cyclone';
   const steps = [STAGE.onway, STAGE.collected, STAGE.outfor, STAGE.done].map((s) => ({ stage: s, label: WORD[s], at: st.reached[s] || null }));
-  res.status(200).json({ ok: true, ref, stage: st.stage, status: WORD[st.stage], at: st.at || null, steps, carrier });
+  // the timeline, newest first, in the platform's own words (cleaned)
+  const timeline = events.slice().sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+    // a failed collection is an internal hiccup (another rider goes), not news for the customer
+    .filter((e) => !/collection\s+(failed|unsuccessful)|failed\s+to\s+collect/i.test(String(e.description || '')))
+    .map((e) => ({ at: e.trackingTime || null, text: clean(e.description) }))
+    .filter((e) => e.text);
+  res.status(200).json({ ok: true, ref, stage: st.stage, status: WORD[st.stage], at: st.at || null, steps, carrier, timeline });
 };
