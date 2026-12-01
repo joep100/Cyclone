@@ -67,23 +67,35 @@ module.exports = async (req, res) => {
   if (!apiKey || !trackKey) { res.status(500).json({ ok: false, error: 'Tracking is not set up yet.' }); return; }
 
   let r = null;
-  for (let attempt = 0; attempt < 2; attempt++) {         // the platform can be slow: one retry on a server error
+  for (let attempt = 0; attempt < 3; attempt++) {         // the platform can be slow: retry server errors and timeouts
     try {
       r = await fetch(BASE + '/BookingStatus/' + encodeURIComponent(ref), {
         headers: { 'X-API-Key': apiKey, 'X-Tracking-Key': trackKey, Accept: 'application/json' },
-        signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined,
+        signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined,
       });
     } catch (e) { r = null; continue; }
     if (r.ok || r.status < 500) break;
-    await new Promise((s) => setTimeout(s, 600));
+    await new Promise((s) => setTimeout(s, 600 * (attempt + 1)));
   }
-  if (!r || !r.ok) { res.status(200).json({ ok: false, notFound: true }); return; }
+  if (r && (r.status === 400 || r.status === 401)) { console.error('BookingStatus: check the API keys (' + r.status + ')'); res.status(200).json({ ok: false, error: 'Tracking isn’t available right now.' }); return; }
+  if (!r || !r.ok) { res.status(200).json(r && r.status === 404 ? { ok: false, notFound: true } : { ok: false, error: 'Tracking isn’t available right now. Please try again shortly.' }); return; }
 
   let d; try { d = await r.json(); } catch (e) { res.status(200).json({ ok: false, notFound: true }); return; }
   const events = [], sources = [];
   for (const j of (d && d.jobs) || []) for (const e of j.tracking || []) { events.push(e); if (e.source) sources.push(String(e.source)); }
 
   const st = read(events);
+  // Standard (shared) or Priority (direct): decides when the page may show an arrival time.
+  // Not in the documented response yet, so look for it wherever the platform may put it.
+  let service = null;
+  for (const j of (d && d.jobs) || []) {
+    for (const k of Object.keys(j || {})) {
+      if (/service/i.test(k) && typeof j[k] === 'string') {
+        if (/priority|express|direct/i.test(j[k])) service = 'Priority';
+        else if (/standard|shared|economy/i.test(j[k])) service = service || 'Standard';
+      }
+    }
+  }
   // who is carrying it: a nationwide item handed to DPD is tracked by DPD from then on
   const carrier = sources.some((s) => /dpd/i.test(s)) ? 'DPD' : 'Cyclone';
   const steps = [STAGE.onway, STAGE.collected, STAGE.outfor, STAGE.done].map((s) => ({ stage: s, label: WORD[s], at: st.reached[s] || null }));
@@ -93,5 +105,5 @@ module.exports = async (req, res) => {
     .filter((e) => !/collection\s+(failed|unsuccessful)|failed\s+to\s+collect/i.test(String(e.description || '')))
     .map((e) => ({ at: e.trackingTime || null, text: clean(e.description) }))
     .filter((e) => e.text);
-  res.status(200).json({ ok: true, ref, stage: st.stage, status: WORD[st.stage], at: st.at || null, steps, carrier, timeline });
+  res.status(200).json({ ok: true, ref, stage: st.stage, status: WORD[st.stage], at: st.at || null, steps, carrier, service, timeline });
 };

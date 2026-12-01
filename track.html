@@ -81,6 +81,9 @@ h1{font-size:clamp(40px,6vw,72px);line-height:.95;letter-spacing:-.045em;margin:
 .home{width:18px;height:18px;border-radius:4px;background:#fff;border:3px solid #000}
 .waiting{padding:22px;color:var(--muted)}
 .waiting b{color:var(--text)}
+.upsell{display:block;margin-top:14px;padding-top:14px;border-top:1px solid var(--line);color:#d6d6d6}
+.upsell a{white-space:nowrap;margin-left:4px}
+.late{color:var(--warn)}
 .dpd{border:1px solid var(--line);border-radius:14px;padding:20px 22px;color:#d6d6d6}
 .timeline{margin-top:30px}
 .timeline h2{font-size:22px;letter-spacing:-.02em;margin:0 0 6px;font-weight:650;color:var(--yellow)}
@@ -138,9 +141,14 @@ h1{font-size:clamp(40px,6vw,72px);line-height:.95;letter-spacing:-.045em;margin:
 var $=function(id){return document.getElementById(id);};
 var params=new URLSearchParams(location.search);
 var DEMO=params.has('demo');            // ?demo shows a pretend journey, to see the live map before the feed exists
+var DEMO_SERVICE=params.get('service')==='priority'?'Priority':'Standard';   // ?demo&service=priority previews a Priority job
 var timer=null, map=null, riderMarker=null, homeMarker=null, current=null, demoT=0;
 var SPEED_KMH={bike:15};                 // average speed across Dublin, including stops at lights
 var MIN_PER_STOP=6;                      // a typical drop, including parking up and handing over
+// Shared (Standard) runs: no arrival time until it can be trusted, i.e. within 30 minutes AND no more than 2 stops before this one.
+// Priority goes direct, so its time shows as soon as the rider is on the way.
+var REVEAL_MINUTES=30, REVEAL_STOPS=2, LATE_MARGIN=5;
+var shown={};                            // the window a customer has already seen, so it can't quietly slip later
 
 function esc(t){ return String(t==null?'':t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
 function hhmm(iso){ if(!iso) return ''; var d=new Date(iso); return isNaN(d)?'':d.toLocaleTimeString('en-IE',{hour:'2-digit',minute:'2-digit'}); }
@@ -165,7 +173,7 @@ function refresh(){
       $('msg').textContent=''; showJob(j);
       if(j.stage>=5 || j.stage===6){ clearInterval(timer); }   // finished: no more checking
       var active=(j.stage===1 || j.stage===4) && j.carrier!=='DPD';
-      if(active) return (DEMO ? demoLocation() : fetch('/api/rider-location?ref='+ref).then(function(r){ return r.json(); })).then(function(l){ if(ref===current) showLive(j,l); });
+      if(active) return (DEMO ? demoLocation() : fetch('/api/rider-location?ref='+ref).then(function(r){ return r.json(); }).catch(function(){ return {ok:true,available:false,retry:true}; })).then(function(l){ if(ref===current) showLive(j,l); });
       showLive(j,null);
     })
     .catch(function(){ $('msg').className='msg bad'; $('msg').textContent='Tracking isn’t available right now. Please try again shortly.'; });
@@ -206,21 +214,56 @@ function estimate(l){
 }
 function showLive(j,l){
   $('live').hidden=true; $('waiting').hidden=true; $('dpd').hidden=true;
-  if(j.carrier==='DPD' && j.stage<5){ $('dpd').hidden=false; $('dpd').innerHTML='This delivery is travelling with our nationwide partner <b>DPD</b>, who will send you a delivery window directly.'; return; }
-  var active=(j.stage===1 || j.stage===4);
-  if(!active) return;
-  if(!l || !l.available){
-    $('waiting').hidden=false;
-    $('waiting').innerHTML= j.stage===4 ? '<b>Your delivery is on its way.</b> We’ll show your rider on the map here as they get closer.' : '<b>A rider is heading to collect your item.</b> We’ll show their progress here once it’s on the way to you.';
+  // handed to DPD (or another carrier): they send the delivery window, so point there
+  var other = (l && l.carrier && l.carrier!=='Cyclone') ? l.carrier : (j.carrier!=='Cyclone' ? j.carrier : null);
+  if(other && j.stage<5){
+    $('dpd').hidden=false;
+    $('dpd').innerHTML='This delivery is travelling with our nationwide partner <b>'+esc(other)+'</b>, who will send you a delivery window directly.'
+      +(l && l.carrierReference ? ' Their tracking reference is <b>'+esc(l.carrierReference)+'</b>.' : '');
     return;
   }
+  var active=(j.stage===1 || j.stage===4);
+  if(!active || !l || l.finished) return;
+  var priority = j.service==='Priority';
+  var toYou = l.leg ? l.leg==='to_delivery' : j.stage===4;
+  var fresh = l.available && (!l.recordedAt || (Date.now()-new Date(l.recordedAt))<5*60000);   // an old position is worse than none
+  var e = fresh ? estimate(l) : null;
+
+  // when may we talk about times? Priority: as soon as there's a position. Shared: only on the way to you, within 30 minutes.
+  var reveal = !!(e && (priority || (toYou && e.hi<=REVEAL_MINUTES)));
+  if(shown[j.ref] && e) reveal = true;    // once a time has been shown, keep showing it
+
+  if(!reveal){
+    $('waiting').hidden=false;
+    var line;
+    if(l.leg==='to_collection') line='<b>A rider is heading to collect your item.</b> ';
+    else if(l.leg==='to_depot') line='<b>Your delivery is on its way to our depot</b>, ready for its onward journey. ';
+    else if(l.available) line='<b>Your rider is on the way to you now.</b> ';
+    else if(l.stopsBefore>0) line='<b>Your delivery is on its way.</b> Your rider has '+l.stopsBefore+' '+(l.stopsBefore===1?'stop':'stops')+' before yours. ';
+    else line='<b>Your delivery is on its way.</b> ';
+    if(priority) line+='Your arrival time will appear here shortly.';
+    else{
+      line+= l.available && toYou ? 'We’ll show your arrival time and your rider on the map as they get closer.' : 'It’s travelling on a shared run with other deliveries, so we’ll show your arrival time and your rider on the map once they’re on the way to you.';
+      line+='<span class="upsell">Need it at a set time? <b>Priority</b> goes direct, with no other stops. <a href="/#book">Book Priority</a></span>';
+    }
+    $('waiting').innerHTML=line;
+    return;
+  }
+
   $('live').hidden=false;
-  var toYou = j.stage===4 && l.leg!=='to_collection';
-  $('etalbl').textContent = toYou ? 'Estimated arrival' : 'Rider arriving to collect';
-  var e=estimate(l), now=Date.now();
-  if(e){ var a=new Date(now+e.lo*60000), b=new Date(now+e.hi*60000); $('eta').textContent=hhmm(a.toISOString())+'–'+hhmm(b.toISOString()); }
-  else $('eta').textContent='On the way';
-  $('etasub').innerHTML=(l.stopsBefore!=null && toYou ? '<b>'+(l.stopsBefore===0?'You’re next':l.stopsBefore+' '+(l.stopsBefore===1?'stop':'stops')+' before you')+'</b><br>':'')+(l.recordedAt?'Position updated '+ago(l.recordedAt):'');
+  $('etalbl').textContent = toYou ? 'Estimated arrival' : (l.leg==='to_collection' ? 'Rider arriving to collect' : 'Arriving at our depot');
+  var now=Date.now(), lo=now+e.lo*60000, hi=now+e.hi*60000, late=false, prev=shown[j.ref];
+  if(prev){
+    if(hi > prev.hi + LATE_MARGIN*60000) late=true;        // slipping: say so, rather than quietly moving the time
+    else if(hi < prev.hi){ /* earlier is good news: let it move */ }
+    else { lo=prev.lo; hi=prev.hi; }                        // within the margin: keep the window the customer already has
+  }
+  shown[j.ref]={lo:lo, hi:hi};
+  try{ sessionStorage.setItem('cyc-shown-'+j.ref, JSON.stringify(shown[j.ref])); }catch(err){}
+  $('eta').textContent=hhmm(new Date(lo).toISOString())+'–'+hhmm(new Date(hi).toISOString());
+  $('etasub').innerHTML=(late?'<b class="late">Running a few minutes late</b><br>':'')
+    +(toYou ? '<b>You’re next</b><br>' : '')
+    +(l.recordedAt?'Position updated '+ago(l.recordedAt):'')+(l.accuracy>150?' · approximate':'');
   drawMap(l);
 }
 function drawMap(l){
@@ -243,19 +286,23 @@ function drawMap(l){
 /* ---------- preview mode: a pretend journey across Dublin ---------- */
 function demoJob(ref){
   var base=Date.now(); function t(m){ return new Date(base-m*60000).toISOString(); }
-  return Promise.resolve({ok:true, ref:ref, stage:4, status:'Out for delivery', at:t(9), carrier:'Cyclone',
+  return Promise.resolve({ok:true, ref:ref, stage:4, status:'Out for delivery', at:t(9), carrier:'Cyclone', service:DEMO_SERVICE,
     steps:[{stage:1,label:'Rider on the way',at:t(41)},{stage:2,label:'Collected',at:t(24)},{stage:4,label:'Out for delivery',at:t(9)},{stage:5,label:'Delivered',at:null}],
     timeline:[{at:t(9),text:'Your package is out for delivery'},{at:t(24),text:'Your package has been collected'},{at:t(26),text:'Your driver Oisin has arrived'},{at:t(41),text:'Your driver Oisin has been despatched to pick up your package'}]});
 }
 function demoLocation(){
-  demoT=Math.min(1,demoT+0.12);
-  var from={lat:53.3438,lng:-6.2662}, to={lat:53.3326,lng:-6.2475};   // around Dame Street to Baggot Street
-  return Promise.resolve({ok:true, available:true, lat:from.lat+(to.lat-from.lat)*demoT, lng:from.lng+(to.lng-from.lng)*demoT,
-    recordedAt:new Date(Date.now()-20000).toISOString(), leg:'to_delivery', stopsBefore: demoT<0.4?2:demoT<0.75?1:0, destination:to, carrier:'Cyclone'});
+  demoT=Math.min(1,demoT+0.1);
+  var stops = demoT<0.2?3:demoT<0.4?2:demoT<0.6?1:0;
+  var from={lat:53.3480,lng:-6.2700}, to={lat:53.3326,lng:-6.2475};
+  if(stops>0) return Promise.resolve({ok:true, available:false, status:'out_for_delivery', leg:'to_delivery', stopsBefore:stops, carrier:'Cyclone'});
+  var f=(demoT-0.6)/0.4;   // on the way to this delivery now
+  return Promise.resolve({ok:true, available:true, status:'out_for_delivery', leg:'to_delivery', stopsBefore:0, lat:from.lat+(to.lat-from.lat)*f, lng:from.lng+(to.lng-from.lng)*f,
+    accuracy:15, recordedAt:new Date(Date.now()-20000).toISOString(), destination:to, carrier:'Cyclone'});
 }
 if(DEMO){ clearInterval(timer); }
 
 /* a link with the number in it opens straight onto the job: /track.html?ref=11103153 */
+try{ for(var i=0;i<sessionStorage.length;i++){ var key=sessionStorage.key(i); if(key && key.indexOf('cyc-shown-')===0) shown[key.slice(10)]=JSON.parse(sessionStorage.getItem(key)); } }catch(err){}
 var q=params.get('ref'); if(q){ $('ref').value=q; start(q); if(DEMO){ clearInterval(timer); timer=setInterval(refresh,4000); } }
 else if(DEMO){ $('ref').value='11103153'; start('11103153'); clearInterval(timer); timer=setInterval(refresh,4000); }
 })();
