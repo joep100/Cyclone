@@ -183,7 +183,7 @@ $('find').addEventListener('submit', function(e){ e.preventDefault(); start($('r
 function start(v){
   var ref=String(v||'').replace(/[^0-9]/g,'');
   if(!ref){ $('msg').className='msg bad'; $('msg').textContent='Enter the tracking number from your booking.'; return; }
-  current=ref; history.replaceState(null,'','?ref='+ref+(DEMO?'&demo':'')); clearInterval(timer);
+  current=ref; history.replaceState(null,'','?ref='+ref+(DEMO?'&demo'+(DEMO_SERVICE==='Priority'?'&service=priority':''):'')); clearInterval(timer);
   $('msg').className='msg'; $('msg').textContent='Looking up '+ref+'…';
   refresh(); timer=setInterval(refresh, 30000);
 }
@@ -297,7 +297,7 @@ function showLive(j,l){
   var next = fresh && (l.stopsBefore===0 || l.stopsBefore==null);
   $('etasub').innerHTML=(late?'<b class="late">Running a few minutes late</b><br>':'')
     +(toYou ? (next ? '<b>You’re next</b><br>' : (l.stopsBefore>0 && !priority ? '<b>'+l.stopsBefore+' '+(l.stopsBefore===1?'stop':'stops')+' before yours</b><br>' : '')) : '')
-    +(next && l.recordedAt ? 'Position updated '+ago(l.recordedAt)+(l.accuracy>150?' · approximate':'') : 'Your rider appears on the map when you’re next');
+    +(next && l.recordedAt ? 'Position updated '+ago(l.recordedAt)+(l.accuracy>150?' · approximate':'') : (priority ? 'On its way to you' : 'Your rider appears on the map when you’re next'));   // nothing on Priority that hints at other stops
   $('map').hidden = !next;
   if(next) drawMap(l);
 }
