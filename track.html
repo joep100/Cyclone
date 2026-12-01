@@ -75,6 +75,8 @@ h1{font-size:clamp(40px,6vw,72px);line-height:.95;letter-spacing:-.045em;margin:
 .eta-sub b{color:var(--text);font-weight:600}
 #map{height:min(52vh,440px);background:#111}
 .leaflet-container{font-family:var(--sans)}
+/* turn the standard light map into a dark one, to match the site */
+.leaflet-tile-pane{filter:invert(100%) hue-rotate(180deg) brightness(.95) contrast(.85) saturate(.6)}
 .leaflet-control-attribution{background:rgba(0,0,0,.6)!important;color:#888!important}
 .leaflet-control-attribution a{color:#bbb!important}
 .rider{width:26px;height:26px;border-radius:50%;background:var(--yellow);border:3px solid #000;box-shadow:0 0 0 6px rgba(255,204,0,.25)}
@@ -313,7 +315,8 @@ function drawMap(l){
   if(typeof L==='undefined'){ $('map').innerHTML='<div class="waiting">The map couldn’t load. Your arrival estimate is above.</div>'; return; }
   if(!map){
     map=L.map('map',{zoomControl:true,attributionControl:true,scrollWheelZoom:false});
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'}).addTo(map);
+    // OpenStreetMap's own map (no key needed), darkened to suit the page. For heavy use, swap in a provider with a key (e.g. MapTiler or Stadia Maps).
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
   }
   var pos=[l.lat,l.lng];
   if(!riderMarker) riderMarker=L.marker(pos,{icon:L.divIcon({className:'',html:'<div class="rider"></div>',iconSize:[26,26],iconAnchor:[13,13]}),keyboard:false,title:'Your rider'}).addTo(map);
