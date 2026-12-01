@@ -206,7 +206,12 @@ function showJob(j){
 /* ---------- live map and arrival estimate ---------- */
 function km(a,b){ var R=6371,dLa=(b.lat-a.lat)*Math.PI/180,dLo=(b.lng-a.lng)*Math.PI/180,x=Math.sin(dLa/2)*Math.sin(dLa/2)+Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLo/2)*Math.sin(dLo/2); return 2*R*Math.asin(Math.sqrt(x)); }
 function estimate(l){
-  // road distance is roughly 1.35 times the straight line in Dublin; stops before this one add time
+  // best: the dispatch system's own estimate, shown as a window around it
+  if(l.eta){
+    var mins=Math.max(1,(new Date(l.eta)-Date.now())/60000);
+    return {lo:Math.max(1,Math.round(mins-Math.max(3,mins*0.1))), hi:Math.round(mins+Math.max(5,mins*0.15))};
+  }
+  // otherwise a rough one: road distance is roughly 1.35 times the straight line in Dublin; stops before this one add time
   if(!l.destination) return null;
   var roadKm=km(l,l.destination)*1.35, mins=roadKm/SPEED_KMH.bike*60 + (l.stopsBefore||0)*MIN_PER_STOP;
   var lo=Math.max(2,Math.round(mins*0.9)), hi=Math.round(mins*1.25)+3;   // a window, never an exact minute
