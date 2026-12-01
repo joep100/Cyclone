@@ -266,7 +266,9 @@ function showLive(j,l){
   // Priority: time and map together, only once this delivery is the rider's current stop.
   // Shared: the time from 45 minutes out, the map once it's the current stop.
   var isNext = fresh && (l.stopsBefore===0 || l.stopsBefore==null);
-  var reveal = !!(e && (shared ? (toYou && e.hi<=REVEAL_MINUTES) : isNext));
+  // the collection, for every service: time and map once collecting it is the rider's current stop
+  var toCollect = l.leg==='to_collection';
+  var reveal = !!(e && (toCollect ? isNext : (shared ? (toYou && e.hi<=REVEAL_MINUTES) : isNext)));
   if(shown[j.ref] && e) reveal = true;    // once a time has been shown, keep showing it
 
   if(!reveal){
