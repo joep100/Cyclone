@@ -195,7 +195,7 @@ function refresh(){
       if(!j.ok){ $('result').hidden=true; $('msg').className='msg bad'; $('msg').textContent= j.notFound ? 'We can’t find '+ref+'. Check the number, or call us on 01 475 7000.' : (j.error||'Tracking isn’t available right now.'); clearInterval(timer); return; }
       $('msg').textContent=''; showJob(j);
       if(j.stage>=5 || j.stage===6){ clearInterval(timer); }   // finished: no more checking
-      var active=(j.stage===1 || j.stage===4) && j.carrier!=='DPD';
+      var active=(j.stage>=0 && j.stage<=4) && j.carrier!=='DPD';   // any time before delivery: the location answer says where the rider really is
       if(active) return (DEMO ? demoLocation() : fetch('/api/rider-location?ref='+ref).then(function(r){ return r.json(); }).catch(function(){ return {ok:true,available:false,retry:true}; })).then(function(l){ if(ref===current) showLive(j,l); });
       showLive(j,null);
     })
@@ -254,8 +254,11 @@ function showLive(j,l){
       +(l && l.carrierReference ? ' Their tracking reference is <b>'+esc(l.carrierReference)+'</b>.' : '');
     return;
   }
-  var active=(j.stage===1 || j.stage===4);
+  var active=(j.stage>=0 && j.stage<=4);
   if(!active || !l || l.finished) return;
+  // a same-day job can go straight from collected to delivered with no 'out for delivery' event: trust the live status
+  var liveStage = l.status==='out_for_delivery' ? 4 : (l.status==='heading_to_collection' ? 1 : null);
+  if(liveStage && liveStage>j.stage){ j.stage=liveStage; j.status=(liveStage===4?'Out for delivery':'Rider on the way'); showJob(j); }
   var priority = j.service==='Priority';
   var shared = j.service==='Standard';      // unknown (not sent yet): say nothing about shared runs or stops
   var toYou = l.leg ? l.leg==='to_delivery' : j.stage===4;
