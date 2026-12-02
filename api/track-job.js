@@ -44,6 +44,8 @@ function read(events) {
     if (r === STAGE.collected && seenBase) r = STAGE.outfor;   // collected again after the depot: the second leg
     if (r === STAGE.atbase) seenBase = true;
     if (!reached[r]) reached[r] = e.trackingTime || null;
+    // on the way to the customer means it was collected: the platform often labels the collection itself 'out for delivery'
+    if (r >= STAGE.outfor && !reached[STAGE.collected]) reached[STAGE.collected] = e.trackingTime || null;
     if (r > prog) { prog = r; at = e.trackingTime || null; failed = false; }   // anything later supersedes a failed attempt
   }
   const stage = failed && prog < STAGE.done ? STAGE.bad : prog;
