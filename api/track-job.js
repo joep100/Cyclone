@@ -85,17 +85,18 @@ module.exports = async (req, res) => {
   for (const j of (d && d.jobs) || []) for (const e of j.tracking || []) { events.push(e); if (e.source) sources.push(String(e.source)); }
 
   const st = read(events);
-  // Standard (shared) or Priority (direct): decides when the page may show an arrival time.
-  // Not in the documented response yet, so look for it wherever the platform may put it.
-  let service = null;
-  for (const j of (d && d.jobs) || []) {
-    for (const k of Object.keys(j || {})) {
-      if (/service/i.test(k) && typeof j[k] === 'string') {
-        if (/priority|express|direct/i.test(j[k])) service = 'Priority';
-        else if (/standard|shared|economy/i.test(j[k])) service = service || 'Standard';
-      }
-    }
-  }
+  // the job's details, from BookingStatus (added Dec 2026): areas only, never full addresses
+  const job = ((d && d.jobs) || [])[0] || {};
+  const SERVICES = { STANDARD: 'Standard', PRIORITY: 'Priority', ECONOMY: 'Economy', OVERNIGHT: 'Overnight', INT: 'International' };
+  const service = SERVICES[String(job.service || '').toUpperCase()] || null;
+  const pretty = (v) => v ? String(v).toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : null;
+  const details = {
+    pickupArea: job.pickupArea || null,
+    dropArea: job.dropArea || null,
+    vehicle: pretty(job.vehicle),
+    scheduledCollection: job.scheduledCollection || null,
+    distanceKm: typeof job.distanceKm === 'number' ? job.distanceKm : null,
+  };
   // who is carrying it: a nationwide item handed to DPD is tracked by DPD from then on
   const carrier = sources.some((s) => /dpd/i.test(s)) ? 'DPD' : 'Cyclone';
   const steps = [STAGE.onway, STAGE.collected, STAGE.outfor, STAGE.done].map((s) => ({ stage: s, label: WORD[s], at: st.reached[s] || null }));
@@ -105,5 +106,5 @@ module.exports = async (req, res) => {
     .filter((e) => !/collection\s+(failed|unsuccessful)|failed\s+to\s+collect/i.test(String(e.description || '')))
     .map((e) => ({ at: e.trackingTime || null, text: clean(e.description) }))
     .filter((e) => e.text);
-  res.status(200).json({ ok: true, ref, stage: st.stage, status: WORD[st.stage], at: st.at || null, steps, carrier, service, timeline });
+  res.status(200).json({ ok: true, ref, stage: st.stage, status: WORD[st.stage], at: st.at || null, steps, carrier, service, details, timeline });
 };
