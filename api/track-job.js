@@ -11,11 +11,33 @@
 
 const BASE = 'https://booking-api.cyclonegroup.ie/click_ext';
 const STAGE = { none: 0, onway: 1, collected: 2, atbase: 3, outfor: 4, done: 5, bad: 6 };
-const WORD = { 0: 'Booked', 1: 'Rider on the way', 2: 'Collected', 3: 'At our depot', 4: 'Out for delivery', 5: 'Delivered', 6: 'Could not be delivered' };
+const WORD = { 0: 'Booked', 1: 'Rider on the way', 2: 'Collected', 3: 'At our hub', 4: 'Out for delivery', 5: 'Delivered', 6: 'Could not be delivered' };
+// a rider can mark a job finished when he couldn't deliver (4 Dec 2026: 11124017, 'no answer from delivery contact').
+// Read the whole description, notes included, and treat it as a missed attempt, never as delivered
+const MISSED = /no answer|no reply|no one (home|there|in)|nobody (home|there|in|answer)|(office|premises|shop|business) (was )?closed|\bclosed\b|not (home|in|available|there)|refused|couldn?[’']?t deliver|could not deliver|unable to deliver|not delivered|returned to (base|depot|sender|office)|\brtb\b|failed (delivery|drop)|delivery failed|attempted/i;
+const DONE_ANYWAY = /received by|signed (for|by)|left (with|at|in|on|behind|outside)|handed to|given to|safe ?place/i;
+const isMissedDrop = (ev) => {
+  const type = String(ev.type || '').toLowerCase().replace(/[^a-z]/g, '');
+  const d = String(ev.description || '');
+  return (type === 'delivered' || type === 'completed' || type === 'finished' || /deliver|finish|complet/i.test(d)) && MISSED.test(d) && !DONE_ANYWAY.test(d) && !/hub|depot/i.test(d.split(/note/i)[0]);
+};
+const isCarrier = (ev) => /dpd|dhl/i.test(String(ev.source || '')) || /statuschange/i.test(String(ev.type || '').replace(/[^a-z]/gi, ''));
 
 // type first, where given; the description only to tell collection, depot and failures apart
 function reach(ev) {
   const type = String(ev.type || '').toLowerCase().replace(/[^a-z]/g, '');
+  const d = String(ev.description || '').toLowerCase();
+  // DPD and DHL events (typed STATUS_CHANGE): only 'out for delivery' and the final delivery move the stage on.
+  // Failed attempts and 'returned to depot' are shown in the timeline but never end the job
+  if (isCarrier(ev)) {
+    if (/tried to deliver|could ?n[o’']t|unable|attempt|not delivered|returned/.test(d)) return null;
+    if (/out for delivery|with (the|our|your) driver|on (its|the) way to you/.test(d)) return STAGE.outfor;
+    if (/\bdelivered\b|signed/.test(d)) return STAGE.done;
+    return null;
+  }
+  if (isMissedDrop(ev)) return STAGE.outfor;   // it was out with the rider; the attempt is flagged separately
+  // overnight: our hub drop-off is typed 'delivered', but it isn't the final delivery
+  if (type === 'delivered' && /hub|depot/.test(d)) return STAGE.atbase;
   if (type === 'delivered') return STAGE.done;
   if (type === 'outfordelivery') return STAGE.outfor;
   if (type === 'collected' || type === 'pickedup') return STAGE.collected;
@@ -25,7 +47,7 @@ function reach(ev) {
   if (type === 'intransit' || type === 'inprogress') return /collect(ed)?\b|picked up/.test(s) ? STAGE.collected : STAGE.onway;
   if (type === 'accepted' || type === 'assigned') return STAGE.onway;
   if (/collection\s+(failed|unsuccessful)|failed\s+to\s+collect/.test(s)) return null;   // another rider goes: not a failed job
-  if (/cancel|fail|unable|refus/.test(s)) return STAGE.bad;
+  if (/cancel|fail|unable|refus/.test(s)) return STAGE.bad;   // our own events only: carrier events never reach here
   if (/deliver(ed)?|signed by/.test(s)) return STAGE.done;
   if (/returned to base|back to base|depot/.test(s)) return STAGE.atbase;
   if (/collect(ed)?|picked up/.test(s)) return STAGE.collected;
@@ -89,24 +111,46 @@ module.exports = async (req, res) => {
   const st = read(events);
   // the job's details, from BookingStatus (added Dec 2026): areas only, never full addresses
   const job = ((d && d.jobs) || [])[0] || {};
-  const SERVICES = { STANDARD: 'Standard', PRIORITY: 'Priority', ECONOMY: 'Economy', OVERNIGHT: 'Overnight', INT: 'International' };
-  const service = SERVICES[String(job.service || '').toUpperCase()] || null;
   const pretty = (v) => v ? String(v).toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : null;
+  const SERVICES = { STANDARD: 'Standard', PRIORITY: 'Priority', ECONOMY: 'Economy', OVERNIGHT: 'Overnight', INTERNATIONAL: 'International', INT: 'International' };
+  // a value we don't know yet is passed on as it comes, so it can be seen and added (the page treats it as neutral)
+  const service = SERVICES[String(job.service || '').toUpperCase()] || pretty(job.service) || null;
+  const serviceCode = job.service || null;
+  // the booking system's vehicle codes (BIKE is a motorbike; push bikes are PUSHBIKE), named so a customer can't mix them up
+  const VEHICLES = { BIKE: 'Motorbike', MOTORBIKE: 'Motorbike', TOPBOXBIKE: 'Motorbike with top box', PUSHBIKE: 'Push bike', CARGOBIKE: 'Cargo bike', CARGOBIKEMAX: 'Large cargo bike', CAR: 'Car', SMALLVAN: 'Small van', LARGEVAN: 'Large van', VAN: 'Van' };
+  const vehicleCode = job.vehicle ? String(job.vehicle).toUpperCase().replace(/[^A-Z]/g, '') : null;
   const details = {
     pickupArea: job.pickupArea || null,
     dropArea: job.dropArea || null,
-    vehicle: pretty(job.vehicle),
+    vehicle: (vehicleCode && VEHICLES[vehicleCode]) || (job.vehicle ? pretty(String(job.vehicle).replace(/-/g, '_')) : null),
+    vehicleCode,
     scheduledCollection: job.scheduledCollection || null,
     distanceKm: typeof job.distanceKm === 'number' ? job.distanceKm : null,
+    // DPD's or DHL's current delivery window, once they have the parcel (window is Irish local time, shown as text)
+    carrierDelivery: job.carrierDelivery && job.carrierDelivery.window
+      ? { window: String(job.carrierDelivery.window), depot: job.carrierDelivery.depot || null, date: job.carrierDelivery.date || null, updatedAt: job.carrierDelivery.updatedAt || null }
+      : null,
   };
-  // who is carrying it: a nationwide item handed to DPD is tracked by DPD from then on
-  const carrier = sources.some((s) => /dpd/i.test(s)) ? 'DPD' : 'Cyclone';
+  // who is carrying it: a nationwide item handed to DPD or DHL is tracked through their events from then on
+  const carrierSrc = events.slice().sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).map((e) => String(e.source || '')).find((s) => /dpd|dhl/i.test(s)) || '';
+  const carrier = /dhl/i.test(carrierSrc) ? 'DHL' : /dpd/i.test(carrierSrc) ? 'DPD' : 'Cyclone';
   const steps = [STAGE.onway, STAGE.collected, STAGE.outfor, STAGE.done].map((s) => ({ stage: s, label: WORD[s], at: st.reached[s] || null }));
   // the timeline, newest first, in the platform's own words (cleaned)
   const timeline = events.slice().sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
     // a failed collection is an internal hiccup (another rider goes), not news for the customer
     .filter((e) => !/collection\s+(failed|unsuccessful)|failed\s+to\s+collect/i.test(String(e.description || '')))
-    .map((e) => ({ at: e.trackingTime || null, text: clean(e.description) }))
-    .filter((e) => e.text);
-  res.status(200).json({ ok: true, ref, stage: st.stage, status: WORD[st.stage], at: st.at || null, steps, carrier, service, details, timeline });
+    .map((e) => ({ at: e.trackingTime || null, text: clean(e.description), carrier: isCarrier(e) || undefined }))
+    .filter((e) => e.text)
+    // carriers sometimes record the same event several times in a row: keep one
+    .filter((e, i, all) => i === 0 || e.text !== all[i - 1].text);
+  // what to call the stage: at our hub, or already with the carrier
+  let status = WORD[st.stage];
+  if (st.stage === STAGE.atbase && carrier !== 'Cyclone') status = 'With ' + carrier;
+  // the carrier's latest word is a failed attempt or a return to their depot: say so, rather than 'out for delivery'
+  const carrierMissed = (e) => isCarrier(e) && /tried to deliver|could ?n[o’']t|unable|attempt|not delivered|returned/i.test(String(e.description || ''));
+  const latest = events.filter((e) => isCarrier(e) || isMissedDrop(e) || reach(e) !== null).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0];
+  const attempted = !!(latest && st.stage < STAGE.done && (carrierMissed(latest) || isMissedDrop(latest)));
+  const attemptedAt = attempted ? (latest.trackingTime || null) : null;
+  if (attempted) status = 'Delivery attempted';
+  res.status(200).json({ ok: true, ref, stage: st.stage, status, at: attemptedAt || st.at || null, steps, carrier, attempted, service, serviceCode, details, timeline });
 };
