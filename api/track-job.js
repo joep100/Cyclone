@@ -68,6 +68,8 @@ function read(events) {
     if (!reached[r]) reached[r] = e.trackingTime || null;
     // on the way to the customer means it was collected: the platform often labels the collection itself 'out for delivery'
     if (r >= STAGE.outfor && !reached[STAGE.collected]) reached[STAGE.collected] = e.trackingTime || null;
+    // back at base after it was out for delivery (RTB after a missed drop): the stage steps back to 'at our depot'
+    if (r === STAGE.atbase && prog === STAGE.outfor) { prog = r; at = e.trackingTime || null; failed = false; continue; }
     if (r > prog) { prog = r; at = e.trackingTime || null; failed = false; }   // anything later supersedes a failed attempt
   }
   const stage = failed && prog < STAGE.done ? STAGE.bad : prog;
@@ -146,13 +148,18 @@ module.exports = async (req, res) => {
   // what to call the stage: at our hub, or already with the carrier
   let status = WORD[st.stage];
   if (st.stage === STAGE.atbase && carrier !== 'Cyclone') status = 'With ' + carrier;
-  // a Dublin job back at base isn't 'at our hub' for a nationwide hand-over: it's waiting for another delivery
-  if (st.stage === STAGE.atbase && carrier === 'Cyclone' && !/overnight|international/i.test(service || '')) status = 'Back at our depot';
+  // a Dublin job at our depot: back after a missed delivery (RTB), or a split job waiting for the rider who delivers it
+  const returned = st.stage === STAGE.atbase && events.some(isMissedDrop);
+  if (st.stage === STAGE.atbase && carrier === 'Cyclone' && !/overnight|international/i.test(service || '')) {
+    // a split job (one rider collects and drops at our depot, another delivers) is an ordinary same-day job to the customer (Joe, 4 Dec 2026)
+    if (returned) status = 'Back at our depot';
+    else { st.stage = STAGE.outfor; status = WORD[STAGE.outfor]; }
+  }
   // the carrier's latest word is a failed attempt or a return to their depot: say so, rather than 'out for delivery'
   const carrierMissed = (e) => isCarrier(e) && /tried to deliver|could ?n[o’']t|unable|attempt|not delivered|returned/i.test(String(e.description || ''));
   const latest = events.filter((e) => isCarrier(e) || isMissedDrop(e) || reach(e) !== null).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0];
   const attempted = !!(latest && st.stage < STAGE.done && (carrierMissed(latest) || isMissedDrop(latest)));
   const attemptedAt = attempted ? (latest.trackingTime || null) : null;
   if (attempted) status = 'Delivery attempted';
-  res.status(200).json({ ok: true, ref, stage: st.stage, status, at: attemptedAt || st.at || null, steps, carrier, attempted, service, serviceCode, details, timeline });
+  res.status(200).json({ ok: true, ref, stage: st.stage, status, at: attemptedAt || st.at || null, steps, carrier, attempted, returned, service, serviceCode, details, timeline });
 };
