@@ -41,6 +41,8 @@ module.exports = async (req, res) => {
     stopsBefore: Number.isInteger(d.stopsBefore) ? d.stopsBefore : null,
     carrier: d.carrier || 'Cyclone',
     carrierReference: d.carrierReference || null,
+    // when this leg was last given to a different rider (reassigned by dispatch); no rider details
+    driverChangedAt: d.driverChangedAt || null,
     // the dispatch system's own arrival estimate, when the API provides it (preferred over our rough calculation)
     eta: (() => { const v = d.estimatedArrival || d.eta || null; return v && !isNaN(new Date(v)) ? new Date(v).toISOString() : null; })(),
   };
