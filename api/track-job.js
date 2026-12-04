@@ -21,6 +21,10 @@ const isMissedDrop = (ev) => {
   const d = String(ev.description || '');
   return (type === 'delivered' || type === 'completed' || type === 'finished' || /deliver|finish|complet/i.test(d)) && MISSED.test(d) && !DONE_ANYWAY.test(d) && !/hub|depot/i.test(d.split(/note/i)[0]);
 };
+// a stop along the way (a return job's first leg, or one drop of a multi-drop): 'Stop at Harcourt Ter Ln completed'
+// (4 Dec 2026: 11124608). It moves the job on, but it is never the delivery
+const stopPlace = (ev) => { const m = String(ev.description || '').match(/^\s*stop at (.+?) (completed|complete|done)\b/i); return m ? m[1].trim() : null; };
+const isStopDone = (ev) => !!stopPlace(ev) || /^stop(completed|complete|done)$/.test(String(ev.type || '').toLowerCase().replace(/[^a-z]/g, ''));
 const isCarrier = (ev) => /dpd|dhl/i.test(String(ev.source || '')) || /statuschange/i.test(String(ev.type || '').replace(/[^a-z]/gi, ''));
 
 // type first, where given; the description only to tell collection, depot and failures apart
@@ -35,6 +39,7 @@ function reach(ev) {
     if (/\bdelivered\b|signed/.test(d)) return STAGE.done;
     return null;
   }
+  if (isStopDone(ev)) return STAGE.outfor;      // a stop along the way, not the delivery
   if (isMissedDrop(ev)) return STAGE.outfor;   // it was out with the rider; the attempt is flagged separately
   // overnight: our hub drop-off is typed 'delivered', but it isn't the final delivery
   if (type === 'delivered' && /hub|depot/.test(d)) return STAGE.atbase;
@@ -121,9 +126,15 @@ module.exports = async (req, res) => {
   // the booking system's vehicle codes (BIKE is a motorbike; push bikes are PUSHBIKE), named so a customer can't mix them up
   const VEHICLES = { BIKE: 'Motorbike', MOTORBIKE: 'Motorbike', TOPBOXBIKE: 'Motorbike with top box', PUSHBIKE: 'Push bike', CARGOBIKE: 'Cargo bike', CARGOBIKEMAX: 'Large cargo bike', CAR: 'Car', SMALLVAN: 'Small van', LARGEVAN: 'Large van', VAN: 'Van' };
   const vehicleCode = job.vehicle ? String(job.vehicle).toUpperCase().replace(/[^A-Z]/g, '') : null;
+  const legs = ((d && d.jobs) || []).filter(Boolean);
+  const last = legs[legs.length - 1] || job;
+  const finalDrop = last.dropArea || job.dropArea || null;
   const details = {
     pickupArea: job.pickupArea || null,
-    dropArea: job.dropArea || null,
+    dropArea: finalDrop,
+    // places in between (multi-drop or a return's turning point), and whether it comes back to where it started
+    via: legs.length > 1 ? legs.slice(0, -1).map((l) => l.dropArea).filter(Boolean) : [],
+    returnTrip: !!(legs.length > 1 && finalDrop && job.pickupArea && String(finalDrop).toLowerCase() === String(job.pickupArea).toLowerCase()),
     vehicle: (vehicleCode && VEHICLES[vehicleCode]) || (job.vehicle ? pretty(String(job.vehicle).replace(/-/g, '_')) : null),
     vehicleCode,
     scheduledCollection: job.scheduledCollection || null,
@@ -161,5 +172,9 @@ module.exports = async (req, res) => {
   const attempted = !!(latest && st.stage < STAGE.done && (carrierMissed(latest) || isMissedDrop(latest)));
   const attemptedAt = attempted ? (latest.trackingTime || null) : null;
   if (attempted) status = 'Delivery attempted';
-  res.status(200).json({ ok: true, ref, stage: st.stage, status, at: attemptedAt || st.at || null, steps, carrier, attempted, returned, service, serviceCode, details, timeline });
+  // the latest stop along the way, if nothing has been delivered since: the page says so, and keeps tracking to the final drop
+  const lastStop = st.stage < STAGE.done ? events.filter(isStopDone).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0] : null;
+  const stopDone = lastStop ? { place: stopPlace(lastStop), at: lastStop.trackingTime || null } : null;
+  if (stopDone && stopDone.place && !details.via.length) details.via = [stopDone.place];   // one job with stops inside it: we learn the stop from its event
+  res.status(200).json({ ok: true, ref, stage: st.stage, status, stopDone, at: attemptedAt || st.at || null, steps, carrier, attempted, returned, service, serviceCode, details, timeline });
 };
