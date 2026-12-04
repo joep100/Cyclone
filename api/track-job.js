@@ -48,8 +48,8 @@ function reach(ev) {
   if (type === 'accepted' || type === 'assigned') return STAGE.onway;
   if (/collection\s+(failed|unsuccessful)|failed\s+to\s+collect/.test(s)) return null;   // another rider goes: not a failed job
   if (/cancel|fail|unable|refus/.test(s)) return STAGE.bad;   // our own events only: carrier events never reach here
+  if (/returned to base|back to base|\bhub\b|depot/.test(s)) return STAGE.atbase;   // before 'delivered': 'delivered to hub' isn't the delivery
   if (/deliver(ed)?|signed by/.test(s)) return STAGE.done;
-  if (/returned to base|back to base|depot/.test(s)) return STAGE.atbase;
   if (/collect(ed)?|picked up/.test(s)) return STAGE.collected;
   if (/despatch|dispatch|assigned|accepted|on the way/.test(s)) return STAGE.onway;
   return null;
@@ -146,6 +146,8 @@ module.exports = async (req, res) => {
   // what to call the stage: at our hub, or already with the carrier
   let status = WORD[st.stage];
   if (st.stage === STAGE.atbase && carrier !== 'Cyclone') status = 'With ' + carrier;
+  // a Dublin job back at base isn't 'at our hub' for a nationwide hand-over: it's waiting for another delivery
+  if (st.stage === STAGE.atbase && carrier === 'Cyclone' && !/overnight|international/i.test(service || '')) status = 'Back at our depot';
   // the carrier's latest word is a failed attempt or a return to their depot: say so, rather than 'out for delivery'
   const carrierMissed = (e) => isCarrier(e) && /tried to deliver|could ?n[o’']t|unable|attempt|not delivered|returned/i.test(String(e.description || ''));
   const latest = events.filter((e) => isCarrier(e) || isMissedDrop(e) || reach(e) !== null).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0];
