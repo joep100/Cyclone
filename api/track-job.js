@@ -25,6 +25,13 @@ const isMissedDrop = (ev) => {
 // (4 Dec 2026: 11124608). It moves the job on, but it is never the delivery
 const stopPlace = (ev) => { const m = String(ev.description || '').match(/^\s*stop at (.+?) (completed|complete|done)\b/i); return m ? m[1].trim() : null; };
 const isStopDone = (ev) => !!stopPlace(ev) || /^stop(completed|complete|done)$/.test(String(ev.type || '').toLowerCase().replace(/[^a-z]/g, ''));
+// a failed collection (4 Dec 2026: 11123360, a set call with 'nothing today'). Often another rider goes, so on its own it isn't
+// shown; the page decides from what happens next (until BookingStatus says whether the job was closed)
+const isCollectionFail = (ev) => {
+  const type = String(ev.type || '').toLowerCase().replace(/[^a-z]/g, '');
+  const d = String(ev.description || '');
+  return /collection\s+(failed|unsuccessful)|failed\s+to\s+collect|collection_failed|nothing (today|to collect|to go)/i.test(d) || type === 'collectionfailed';
+};
 const isCarrier = (ev) => /dpd|dhl/i.test(String(ev.source || '')) || /statuschange/i.test(String(ev.type || '').replace(/[^a-z]/gi, ''));
 
 // type first, where given; the description only to tell collection, depot and failures apart
@@ -116,6 +123,14 @@ module.exports = async (req, res) => {
   for (const j of (d && d.jobs) || []) for (const e of j.tracking || []) { events.push(e); if (e.source) sources.push(String(e.source)); }
 
   const st = read(events);
+  // a plain 'failed' before anything was collected is a failed collection, never 'could not be delivered'
+  const collectedYet = events.some((e) => { const r = reach(e); return r !== null && r >= STAGE.collected && r !== STAGE.bad; });
+  const lastFail = events.filter((e) => isCollectionFail(e) || (!collectedYet && String(e.type || '').toLowerCase() === 'failed')).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0];
+  const newest = events.slice().sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0];
+  const collectionFailedAt = (lastFail && !collectedYet && newest === lastFail) ? (lastFail.trackingTime || null) : null;
+  if (!collectedYet && st.stage === STAGE.bad) { st.stage = STAGE.onway; }
+  // the newest event, for the page's 'nothing has happened for an hour' check
+  const lastEvent = newest ? { at: newest.trackingTime || null, arrival: /arriv/i.test(String(newest.type || '') + ' ' + String(newest.description || '')) } : null;
   // the job's details, from BookingStatus (added Dec 2026): areas only, never full addresses
   const job = ((d && d.jobs) || [])[0] || {};
   const pretty = (v) => v ? String(v).toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : null;
@@ -176,5 +191,5 @@ module.exports = async (req, res) => {
   const lastStop = st.stage < STAGE.done ? events.filter(isStopDone).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0] : null;
   const stopDone = lastStop ? { place: stopPlace(lastStop), at: lastStop.trackingTime || null } : null;
   if (stopDone && stopDone.place && !details.via.length) details.via = [stopDone.place];   // one job with stops inside it: we learn the stop from its event
-  res.status(200).json({ ok: true, ref, stage: st.stage, status, stopDone, at: attemptedAt || st.at || null, steps, carrier, attempted, returned, service, serviceCode, details, timeline });
+  res.status(200).json({ ok: true, ref, stage: st.stage, status, stopDone, collectionFailedAt, lastEvent, collectedYet, at: attemptedAt || st.at || null, steps, carrier, attempted, returned, service, serviceCode, details, timeline });
 };
